@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-build:
+    name: .NET 9 Backend Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Restore & Build API
+        run: |
+          dotnet restore EventHub.csproj
+          dotnet build EventHub.csproj --configuration Release --no-restore
+
+      - name: Build LoadTest Runner
+        run: dotnet build Tests/LoadTest/LoadTest.csproj --configuration Release
+
+  frontend-build:
+    name: React Frontend Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install & Build UI
+        run: |
+          npm ci
+          npm run build

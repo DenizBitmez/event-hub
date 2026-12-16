@@ -1,36 +1,45 @@
 # EventHub 🎫
 
-EventHub is a robust, high-performance backend API for event ticketing, designed to handle **high concurrency** and prevent **overselling** (Race Conditions) using strictly strongly-consistent locking mechanisms.
+[![CI](https://github.com/DenizBitmez/event-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/DenizBitmez/event-hub/actions/workflows/ci.yml)
+![.NET 9](https://img.shields.io/badge/.NET-9.0-512BD4?style=flat&logo=dotnet&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?style=flat&logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-Seat_Holds-DC382D?style=flat&logo=redis&logoColor=white)
+![React](https://img.shields.io/badge/React-Vite_%2B_Tailwind-61DAFB?style=flat&logo=react&logoColor=black)
 
-## Key Features
-
-### 1. Concurrency Control (Race Condition Proof)
-- Uses **Pessimistic Locking** (`SELECT ... FOR UPDATE`) within PostgreSQL transactions.
-- Guarantees that no two users can book the last ticket simultaneously.
-- Verified with concurrent load tests (`verify-full-flow.js`).
-
-### 2. Comprehensive Domain Models
-- **Events**: Rich details including Price, Capacity, Location, Date, and Category.
-- **Users**: Fully distinct `User` and `Admin` roles.
-- **Tickets**: Linked to specific users with status tracking (`Confirmed`, `Cancelled`).
-
-### 3. Security & Authentication
-- **JWT Implementation**: Stateless authentication using JSON Web Tokens.
-- **Role-Based Access Control (RBAC)**: 
-  - `User`: Can search events and book tickets.
-  - `Admin`: Can view sales reports and perform cancellations/refunds.
-
-### 4. Admin & Reporting
-- **Real-Time Stats**: View Revenue, Tickets Sold, and Occupancy Rates instantly.
-- **Transactional Refunds**: Cancelling a ticket automatically and safely restores the event inventory inside a database transaction.
+A high-concurrency full-stack event management and ticketing platform built with **.NET 9** and **React**, engineered to prevent overselling under extreme load through strongly consistent locking, distributed seat holds, and transactional payment workflows.
 
 ---
 
-## 🛠 Tech Stack
-- **Framework**: .NET 9 Web API
-- **Database**: PostgreSQL 16 (Entity Framework Core)
-- **Caching**: Redis (Prepared for future implementation)
-- **Containerization**: Docker Compose
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["React + Vite + Tailwind UI"] -->|REST & JWT| API[".NET 9 Web API\n(CQRS / MediatR)"]
+    UI <-->|Real-Time Seat Status| Hub["SignalR (SeatHub)"]
+    API --> PG[("PostgreSQL 16\n(FOR UPDATE Locks + Hangfire)")]
+    API --> Redis[("Redis\n(Distributed Seat Holds)")]
+    API --> Stripe["Stripe Payments\n(+ Health Checks)"]
+    API --> TM["Ticketmaster Sync\n(Polly Resilience)"]
+    Jobs["Hangfire Jobs\n(Reservation Cleanup & Reminders)"] --> PG
+```
+
+---
+
+## Engineering Highlights
+
+- **Zero-Oversell Concurrency Control:** Uses PostgreSQL **Pessimistic Locking (`SELECT ... FOR UPDATE`)** inside database transactions, backed by **Redis temporary seat holds** (`RedisReservationService` with in-memory fallback) and real-time seat updates via **SignalR (`SeatHub`)**.
+- **Clean CQRS Architecture:** Commands and queries decoupled with **MediatR**, input validation via **FluentValidation**, API versioning (`Asp.Versioning`), and centralized error handling (`GlobalExceptionMiddleware`).
+- **Payments & Resilience:** **Stripe** checkout & transactional ticket refunds, **Polly** resilience policies for external Ticketmaster event sync, and live **Health Checks** (PostgreSQL, Redis, Stripe) surfaced in the UI Health Dashboard.
+- **Background Processing & Observability:** Scheduled **Hangfire** jobs (PostgreSQL-backed) for expired reservation cleanup and event reminders, plus structured **Serilog** logging.
+- **Verification & Load Testing:** Dedicated concurrency, reservation, admin, and end-to-end verification suites under `Tests/` (including a .NET 9 `LoadTest` runner and Node.js race-condition scripts).
+
+---
+
+## Tech Stack
+
+- **Backend:** C#, .NET 9 Web API, Entity Framework Core, MediatR, SignalR, Hangfire, Polly, FluentValidation, Serilog, Stripe.net
+- **Data & Infrastructure:** PostgreSQL 16, Redis, Docker Compose, GitHub Actions
+- **Frontend:** React, Vite, Tailwind CSS
 
 ---
 
@@ -39,64 +48,40 @@ EventHub is a robust, high-performance backend API for event ticketing, designed
 ### Prerequisites
 - Docker Desktop
 - .NET 9 SDK
-- Node.js (for verification scripts)
+- Node.js 20+
 
-### 1. Start Infrastructure
-Run the database and redis containers:
+### 1. Start Infrastructure (PostgreSQL & Redis)
 ```bash
 docker-compose up -d
 ```
 
-### 2. Run the Application
-The application will automatically apply migrations and seed initial data (including an Admin user) on startup.
+### 2. Configure Secrets & Run Backend API
+Set your database connection string / Stripe keys via `.env` or .NET User Secrets (`dotnet user-secrets`), then start the API (migrations & seed data apply automatically):
 ```bash
 dotnet run
 ```
-*API will run at `http://localhost:5181`*
+*API & Swagger UI run at `http://localhost:5181`.*
 
-### 3. Verification & Testing
-We have included scripts to simulate real-world scenarios:
-
-**Test 1: Full Booking Flow (Load Test)**
-Registers 50 users and makes them race for 10 tickets.
+### 3. Run Frontend UI
 ```bash
-node verify-full-flow.js
+cd ui
+npm install
+npm run dev
 ```
 
-**Test 2: Admin Reports & Refunds**
-Tests the admin login, reporting endpoint, and ticket cancellation logic.
+### 4. Run Concurrency & Verification Tests
 ```bash
-node verify-admin.js
+# Concurrent booking race-condition & full flow verification
+node Tests/verify-concurrency.js
+node Tests/verify-full-flow.js
+node Tests/verify-reservation.js
+node Tests/verify-admin.js
+
+# .NET load test runner
+dotnet run --project Tests/LoadTest/LoadTest.csproj
 ```
 
 ---
 
-## API Endpoints
-
-### Auth
-- `POST /api/auth/register` - Create new user
-- `POST /api/auth/login` - Get JWT Token
-
-### Events
-- `GET /api/event` - List all active events
-- `GET /api/event/{id}` - Get event details
-
-### Booking
-- `POST /api/booking` - Book a ticket (Requires Login)
-  - Headers: `Authorization: Bearer <token>`
-  - Body: `{ "eventId": 1, "quantity": 1 }`
-
-### Admin (Requires Admin Role)
-- `GET /api/admin/reports/events` - View sales statistics
-- `POST /api/admin/tickets/{id}/cancel` - Cancel ticket and restore inventory
-
----
-
-## Default Credentials
-**Admin User:**
-- Email: `admin@eventhub.com`
-- Password: `admin123`
-
-**Test User:**
-- Email: `test@example.com`
-- Password: `hashed_secret`
+## License
+Licensed under the MIT License — see [LICENSE](LICENSE) for details.
